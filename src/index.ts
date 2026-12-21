@@ -9,6 +9,7 @@ import TransactionWebhookRoutes from "./modules/transaction/transactionWebhookRo
 import CategoryRoutes from "./modules/category/categoryRoutes";
 import DashboardRoutes from "./modules/dashboard/dashboardRoutes";
 import CreditRoutes from "./modules/credit/creditRoutes";
+import CreditWebhookRoutes from "./modules/credit/creditWebhookRoutes";
 import HubRoutes from "./modules/hub/hubRoutes";
 import { logRouting } from "./middleware/logrouting";
 import { logRequest } from "./middleware/logrequest";
@@ -37,6 +38,9 @@ app.use("/api", TransactionWebhookRoutes);
 
 // hub modular & mcp routes
 app.use("/api/v1", HubRoutes);
+
+// internal asynq reminder webhook (protected by X-Internal-Token / X-Webhook-Secret)
+app.use("/api/v1", CreditWebhookRoutes);
 
 // protected routes
 app.use("/api/v1", validateToken, TransactionRoutes);

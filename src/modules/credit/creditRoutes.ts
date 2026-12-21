@@ -4,8 +4,9 @@ import { wrappingDbTransaction } from "../../utils/db";
 
 const router = Router();
 
-// Register /reminders BEFORE /:creditId so Express does not treat "reminders" as an ID
+// Register specific paths BEFORE /:creditId so Express does not treat them as an ID
 router.get("/credits/reminders", CreditService.getCreditReminders);
+router.post("/credits/reminders/test", CreditService.sendTestReminder);
 router.get("/credits", CreditService.getCredits);
 router.get("/credits/:creditId", CreditService.getCreditById);
 

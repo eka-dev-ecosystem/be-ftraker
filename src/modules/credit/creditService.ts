@@ -5,7 +5,15 @@ import { fromZonedTime, toZonedTime } from "date-fns-tz";
 import CreditModel from "./creditModel";
 import TransactionModel from "../transaction/transactionModel";
 import CategoryModel from "../category/categoryModel";
+import UserModel from "../user/userModel";
+import Config from "../../config";
 import { defaultCategories } from "../category/categoryService";
+import {
+    cancelCreditReminders,
+    scheduleCreditReminders,
+} from "../notification/asynqScheduler";
+import { sendCreditReminderPush } from "../notification/fcmService";
+import { sendCreditReminderEmail } from "../notification/resendService";
 import {
     createCreditBodySchema,
     getCreditsQuerySchema,
@@ -296,6 +304,8 @@ class CreditService {
         await credit.save({ session });
         await credit.populate("category");
 
+        await scheduleCreditReminders(credit, timezone);
+
         return res.status(201).json(
             SuccessResponse(
                 enrichCreditWithReminder(credit, todayUtc),
@@ -388,6 +398,12 @@ class CreditService {
         await credit.save({ session });
         await credit.populate("category");
 
+        if (credit.status === "active") {
+            await scheduleCreditReminders(credit, timezone);
+        } else {
+            await cancelCreditReminders(String(credit._id));
+        }
+
         return res.status(200).json(
             SuccessResponse(
                 enrichCreditWithReminder(credit, todayUtc),
@@ -419,6 +435,8 @@ class CreditService {
             { $unset: { creditId: "" } },
             { session }
         );
+
+        await cancelCreditReminders(String(credit._id));
 
         return res.status(200).json(SuccessResponse(null, "Credit deleted successfully", 200));
     }
@@ -524,6 +542,12 @@ class CreditService {
         await credit.save({ session });
         await credit.populate("category");
 
+        if (credit.status === "active") {
+            await scheduleCreditReminders(credit, timezone);
+        } else {
+            await cancelCreditReminders(String(credit._id));
+        }
+
         const txObj = {
             ...transaction.toObject(),
             date: transaction.date || transaction.createdAt,
@@ -580,6 +604,8 @@ class CreditService {
         await credit.save({ session });
         await credit.populate("category");
 
+        await scheduleCreditReminders(credit, timezone);
+
         return res.status(200).json(
             SuccessResponse(
                 {
@@ -589,6 +615,200 @@ class CreditService {
                 200
             )
         );
+    }
+
+    /**
+     * Webhook endpoint invoked by external worker-asynq when a scheduled credit reminder fires.
+     * Verifies X-Internal-Token / X-Webhook-Secret strictly.
+     */
+    static async triggerCreditReminder(req: Request, res: Response) {
+        try {
+            const authHeader = String(req.headers["authorization"] || "");
+            const incomingSecret =
+                String(req.headers["x-internal-token"] || "") ||
+                String(req.headers["x-webhook-secret"] || "") ||
+                String(req.headers["x-reminder-secret"] || "") ||
+                (authHeader.startsWith("Bearer ") ? authHeader.slice(7) : authHeader);
+
+            if (
+                !Config.REMINDER_WEBHOOK_SECRET ||
+                !incomingSecret ||
+                incomingSecret !== Config.REMINDER_WEBHOOK_SECRET
+            ) {
+                return res.status(401).json(
+                    ErrorResponse("Unauthorized", "Missing or invalid reminder webhook secret", 401)
+                );
+            }
+
+            const creditId = String(req.body?.credit_id || req.body?.id || req.query?.credit_id || "").trim();
+            const stageRaw = String(req.body?.stage || req.query?.stage || "due_today").trim();
+            const stage: "due_soon" | "due_today" = stageRaw === "due_soon" ? "due_soon" : "due_today";
+            const expectedDueDate = String(req.body?.due_date || "").trim();
+
+            if (!creditId || !mongoose.isValidObjectId(creditId)) {
+                return res.status(400).json(ErrorResponse("Validation error", "Valid credit_id is required", 400));
+            }
+
+            const credit = await CreditModel.findById(creditId).lean();
+            if (!credit || credit.status !== "active" || !credit.nextDueDate) {
+                return res.status(200).json(
+                    SuccessResponse({ skipped: true, reason: "Credit is not active" }, "Reminder skipped", 200)
+                );
+            }
+
+            const actualDueYmd = new Date(credit.nextDueDate).toISOString().slice(0, 10);
+            if (expectedDueDate && expectedDueDate !== actualDueYmd) {
+                return res.status(200).json(
+                    SuccessResponse(
+                        { skipped: true, reason: "Due date has already advanced" },
+                        "Stale reminder skipped",
+                        200
+                    )
+                );
+            }
+
+            const user = await UserModel.findById(credit.user).lean();
+            if (!user) {
+                return res.status(200).json(
+                    SuccessResponse({ skipped: true, reason: "User not found" }, "Reminder skipped", 200)
+                );
+            }
+
+            const formattedAmount = new Intl.NumberFormat("id-ID", {
+                style: "currency",
+                currency: "IDR",
+                maximumFractionDigits: 0,
+            }).format(credit.installmentAmount || 0);
+
+            const dueDateLabel = new Date(`${actualDueYmd}T00:00:00.000Z`).toLocaleDateString("en-US", {
+                month: "short",
+                day: "numeric",
+                year: "numeric",
+                timeZone: "UTC",
+            });
+
+            const installmentLabel =
+                credit.totalInstallments > 1
+                    ? `Installment ${credit.paidInstallments + 1}/${credit.totalInstallments}`
+                    : "Single bill";
+
+            const title =
+                stage === "due_today"
+                    ? `Credit Due Today: ${credit.title}`
+                    : `Upcoming Credit: ${credit.title}`;
+            const body =
+                stage === "due_today"
+                    ? `${formattedAmount} due today (${installmentLabel}). Tap to mark as paid.`
+                    : `${formattedAmount} due on ${dueDateLabel} (${installmentLabel}).`;
+
+            const tokens = Array.isArray(user.deviceTokens)
+                ? user.deviceTokens.map((dt: any) => dt?.token).filter(Boolean)
+                : [];
+
+            const fcmResult = await sendCreditReminderPush({
+                tokens,
+                title,
+                body,
+                data: {
+                    type: "credit_reminder",
+                    credit_id: String(credit._id),
+                    stage,
+                    route: "/credits",
+                },
+            });
+
+            if (fcmResult.invalidTokens.length > 0) {
+                await UserModel.updateOne(
+                    { _id: user._id },
+                    { $pull: { deviceTokens: { token: { $in: fcmResult.invalidTokens } } } }
+                );
+            }
+
+            const emailResult = user.email
+                ? await sendCreditReminderEmail({
+                      to: user.email,
+                      userName: user.name,
+                      creditTitle: credit.title,
+                      provider: credit.provider,
+                      installmentAmount: credit.installmentAmount,
+                      dueDateLabel,
+                      stage,
+                      paidInstallments: credit.paidInstallments,
+                      totalInstallments: credit.totalInstallments,
+                  })
+                : { skipped: true };
+
+            return res.status(200).json(
+                SuccessResponse(
+                    { fcm: fcmResult, email: emailResult },
+                    "Credit reminder processed successfully",
+                    200
+                )
+            );
+        } catch (error) {
+            logger.error(`[CreditReminder] Trigger error: ${(error as Error).message}`);
+            return res.status(500).json(ErrorResponse("Internal server error", (error as Error).message, 500));
+        }
+    }
+
+    /**
+     * Authenticated test endpoint so the user can verify FCM Push + Resend Email immediately.
+     */
+    static async sendTestReminder(req: Request, res: Response) {
+        try {
+            const userPayload = req.user!;
+            const user = await UserModel.findById(userPayload.id_user).lean();
+            if (!user) {
+                return res.status(404).json(ErrorResponse("Not Found", "User not found", 404));
+            }
+
+            const tokens = Array.isArray(user.deviceTokens)
+                ? user.deviceTokens.map((dt: any) => dt?.token).filter(Boolean)
+                : [];
+
+            const fcmResult = await sendCreditReminderPush({
+                tokens,
+                title: "FTraker Test Reminder",
+                body: "Push notifications are active for your credit & installment reminders.",
+                data: {
+                    type: "credit_reminder",
+                    stage: "test",
+                    route: "/credits",
+                },
+            });
+
+            if (fcmResult.invalidTokens.length > 0) {
+                await UserModel.updateOne(
+                    { _id: user._id },
+                    { $pull: { deviceTokens: { token: { $in: fcmResult.invalidTokens } } } }
+                );
+            }
+
+            const emailResult = user.email
+                ? await sendCreditReminderEmail({
+                      to: user.email,
+                      userName: user.name,
+                      creditTitle: "Test Credit Plan",
+                      provider: "FTraker",
+                      installmentAmount: 500000,
+                      dueDateLabel: "Today",
+                      stage: "test",
+                      paidInstallments: 0,
+                      totalInstallments: 3,
+                  })
+                : { skipped: true };
+
+            return res.status(200).json(
+                SuccessResponse(
+                    { fcm: fcmResult, email: emailResult, registeredTokens: tokens.length },
+                    "Test reminder dispatched",
+                    200
+                )
+            );
+        } catch (error) {
+            logger.error(`[CreditReminder] Test error: ${(error as Error).message}`);
+            return res.status(500).json(ErrorResponse("Internal server error", (error as Error).message, 500));
+        }
     }
 }
 

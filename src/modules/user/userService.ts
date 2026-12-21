@@ -751,6 +751,57 @@ class UserService {
 
         return res.status(200).json(SuccessResponse(null, "Account and all associated data deleted successfully", 200));
     }
+
+    static async registerDeviceToken(req: Request, res: Response, session: mongoose.ClientSession) {
+        const userPayload = req.user!;
+        const rawToken = typeof req.body?.token === "string" ? req.body.token.trim() : "";
+        const rawPlatform = typeof req.body?.platform === "string" ? req.body.platform.trim().toLowerCase() : "unknown";
+        const platform = ["ios", "android", "web"].includes(rawPlatform) ? rawPlatform : "unknown";
+
+        if (!rawToken) {
+            return res.status(400).json(ErrorResponse("Validation error", "Device token is required", 400));
+        }
+
+        // Remove this token from any other account (e.g. device switched user)
+        await UserModel.updateMany(
+            { _id: { $ne: userPayload.id_user }, "deviceTokens.token": rawToken },
+            { $pull: { deviceTokens: { token: rawToken } } },
+            { session }
+        );
+
+        const user = await UserModel.findById(userPayload.id_user).session(session);
+        if (!user) {
+            return res.status(404).json(ErrorResponse("User not found", null, 404));
+        }
+
+        const existing = Array.isArray(user.deviceTokens) ? user.deviceTokens : [];
+        const filtered = existing.filter((dt) => dt.token !== rawToken);
+        filtered.push({ token: rawToken, platform, updatedAt: new Date() });
+        user.deviceTokens = filtered;
+        await user.save({ session });
+
+        return res.status(200).json(
+            SuccessResponse({ tokenCount: filtered.length }, "Device token registered successfully", 200)
+        );
+    }
+
+    static async unregisterDeviceToken(req: Request, res: Response, session: mongoose.ClientSession) {
+        const userPayload = req.user!;
+        const rawToken = typeof req.body?.token === "string" ? req.body.token.trim() : "";
+        if (!rawToken) {
+            return res.status(400).json(ErrorResponse("Validation error", "Device token is required", 400));
+        }
+
+        await UserModel.updateOne(
+            { _id: userPayload.id_user },
+            { $pull: { deviceTokens: { token: rawToken } } },
+            { session }
+        );
+
+        return res.status(200).json(
+            SuccessResponse(null, "Device token unregistered successfully", 200)
+        );
+    }
 }
 
 export default UserService;
