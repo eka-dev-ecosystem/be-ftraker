@@ -8,6 +8,7 @@ import TransactionRoutes from "./modules/transaction/transactionRoutes";
 import TransactionWebhookRoutes from "./modules/transaction/transactionWebhookRoutes";
 import CategoryRoutes from "./modules/category/categoryRoutes";
 import DashboardRoutes from "./modules/dashboard/dashboardRoutes";
+import CreditRoutes from "./modules/credit/creditRoutes";
 import HubRoutes from "./modules/hub/hubRoutes";
 import { logRouting } from "./middleware/logrouting";
 import { logRequest } from "./middleware/logrequest";
@@ -41,6 +42,7 @@ app.use("/api/v1", HubRoutes);
 app.use("/api/v1", validateToken, TransactionRoutes);
 app.use("/api/v1", validateToken, CategoryRoutes);
 app.use("/api/v1", validateToken, DashboardRoutes);
+app.use("/api/v1", validateToken, CreditRoutes);
 app.use("/api/v1", validateToken, UserProtectedRoutes);
 
 // 404 handler

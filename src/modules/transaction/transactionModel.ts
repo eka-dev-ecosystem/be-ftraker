@@ -8,6 +8,7 @@ export interface Transaction extends Document {
     description: string;
     category?: Schema.Types.ObjectId;
     linkedIncomeId?: Schema.Types.ObjectId;
+    creditId?: Schema.Types.ObjectId | null;
     date: Date;
     createdAt: Date;
     updatedAt: Date;
@@ -21,6 +22,7 @@ const transactionSchema = new Schema<Transaction>(
         description: { type: String, required: true },
         category: { type: Schema.ObjectId, ref: "Category" },
         linkedIncomeId: { type: Schema.ObjectId, ref: "Transaction", default: null },
+        creditId: { type: Schema.ObjectId, ref: "Credit", default: null },
         date: {
             type: Date,
             default: function (this: any) {
@@ -32,5 +34,6 @@ const transactionSchema = new Schema<Transaction>(
 );
 
 transactionSchema.index({ linkedIncomeId: 1 });
+transactionSchema.index({ creditId: 1 });
 
 export default model<Transaction>("Transaction", transactionSchema);

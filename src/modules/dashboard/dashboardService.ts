@@ -1,5 +1,7 @@
 import { Request, Response } from "express";
 import TransactionModel from "../transaction/transactionModel";
+import CreditModel from "../credit/creditModel";
+import { buildCreditSummary } from "../credit/creditHelpers";
 import useSelectedViewPeriode from "../../utils/selectedViewPeriode";
 import { resolveUserTimezone } from "../../utils/timezone";
 import { SuccessResponse } from "../../utils/response";
@@ -92,6 +94,14 @@ class DashboardService {
 
         const recentTransactions = allTransactions.slice(0, 8);
 
+        const activeCredits = await CreditModel.find({
+            user: user.id_user,
+            status: "active",
+        })
+            .populate("category")
+            .lean();
+        const creditSummary = buildCreditSummary(activeCredits, timezone);
+
         return res.status(200).json(
             SuccessResponse({
                 metrics: {
@@ -102,6 +112,7 @@ class DashboardService {
                 },
                 recentTransactions,
                 topExpenses,
+                creditSummary,
             }, "Dashboard metrics retrieved successfully", 200)
         );
     }
