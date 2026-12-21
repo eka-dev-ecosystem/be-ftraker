@@ -14,6 +14,8 @@ import mongoose from "mongoose";
 import tokenModel from "../token/tokenModel";
 import TransactionModel from "../transaction/transactionModel";
 import CategoryModel from "../category/categoryModel";
+import CreditModel from "../credit/creditModel";
+import { cancelCreditReminders } from "../notification/asynqScheduler";
 import getClientRedis from "../../databases/redis";
 
 class UserService {
@@ -734,6 +736,14 @@ class UserService {
         // 2. Delete all categories belonging to this user
         await CategoryModel.deleteMany({ user: userId }, { session });
 
+        // 2b. Delete all credits and schedule cancellation of their Asynq reminders post-commit
+        const userCredits = await CreditModel.find({ user: userId })
+            .select("_id")
+            .session(session)
+            .lean();
+        const creditIds = userCredits.map((c) => String(c._id));
+        await CreditModel.deleteMany({ user: userId }, { session });
+
         // 3. Invalidate redis tokens and remove from DB
         const tokens = await tokenModel.find({ id_user: userId });
         const clientRedis = await getClientRedis();
@@ -746,6 +756,12 @@ class UserService {
 
         // 4. Delete user record permanently
         await UserModel.findByIdAndDelete(userId, { session });
+
+        res.once("finish", () => {
+            if (res.statusCode < 400 && creditIds.length > 0) {
+                void Promise.all(creditIds.map((id) => cancelCreditReminders(id)));
+            }
+        });
 
         logger.info(`[Delete Account] User ${user.email} (${userId}) deleted account permanently`);
 

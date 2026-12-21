@@ -304,7 +304,17 @@ class CreditService {
         await credit.save({ session });
         await credit.populate("category");
 
-        await scheduleCreditReminders(credit, timezone);
+        const creditSnapshot = {
+            _id: String(credit._id),
+            status: credit.status,
+            nextDueDate: credit.nextDueDate ? new Date(credit.nextDueDate) : null,
+            reminderDaysBefore: credit.reminderDaysBefore,
+        };
+        res.once("finish", () => {
+            if (res.statusCode < 400) {
+                void scheduleCreditReminders(creditSnapshot, timezone);
+            }
+        });
 
         return res.status(201).json(
             SuccessResponse(
@@ -398,11 +408,21 @@ class CreditService {
         await credit.save({ session });
         await credit.populate("category");
 
-        if (credit.status === "active") {
-            await scheduleCreditReminders(credit, timezone);
-        } else {
-            await cancelCreditReminders(String(credit._id));
-        }
+        const updatedSnapshot = {
+            _id: String(credit._id),
+            status: credit.status,
+            nextDueDate: credit.nextDueDate ? new Date(credit.nextDueDate) : null,
+            reminderDaysBefore: credit.reminderDaysBefore,
+        };
+        res.once("finish", () => {
+            if (res.statusCode < 400) {
+                if (updatedSnapshot.status === "active") {
+                    void scheduleCreditReminders(updatedSnapshot, timezone);
+                } else {
+                    void cancelCreditReminders(updatedSnapshot._id);
+                }
+            }
+        });
 
         return res.status(200).json(
             SuccessResponse(
@@ -436,7 +456,12 @@ class CreditService {
             { session }
         );
 
-        await cancelCreditReminders(String(credit._id));
+        const deletedId = String(credit._id);
+        res.once("finish", () => {
+            if (res.statusCode < 400) {
+                void cancelCreditReminders(deletedId);
+            }
+        });
 
         return res.status(200).json(SuccessResponse(null, "Credit deleted successfully", 200));
     }
@@ -542,11 +567,21 @@ class CreditService {
         await credit.save({ session });
         await credit.populate("category");
 
-        if (credit.status === "active") {
-            await scheduleCreditReminders(credit, timezone);
-        } else {
-            await cancelCreditReminders(String(credit._id));
-        }
+        const paidSnapshot = {
+            _id: String(credit._id),
+            status: credit.status,
+            nextDueDate: credit.nextDueDate ? new Date(credit.nextDueDate) : null,
+            reminderDaysBefore: credit.reminderDaysBefore,
+        };
+        res.once("finish", () => {
+            if (res.statusCode < 400) {
+                if (paidSnapshot.status === "active") {
+                    void scheduleCreditReminders(paidSnapshot, timezone);
+                } else {
+                    void cancelCreditReminders(paidSnapshot._id);
+                }
+            }
+        });
 
         const txObj = {
             ...transaction.toObject(),
@@ -604,7 +639,17 @@ class CreditService {
         await credit.save({ session });
         await credit.populate("category");
 
-        await scheduleCreditReminders(credit, timezone);
+        const undoneSnapshot = {
+            _id: String(credit._id),
+            status: credit.status,
+            nextDueDate: credit.nextDueDate ? new Date(credit.nextDueDate) : null,
+            reminderDaysBefore: credit.reminderDaysBefore,
+        };
+        res.once("finish", () => {
+            if (res.statusCode < 400) {
+                void scheduleCreditReminders(undoneSnapshot, timezone);
+            }
+        });
 
         return res.status(200).json(
             SuccessResponse(
