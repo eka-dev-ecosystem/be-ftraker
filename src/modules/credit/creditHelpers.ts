@@ -102,7 +102,11 @@ export function enrichCreditWithReminder(credit: any, todayUtc: Date): EnrichedC
 
     const payments = Array.isArray(obj.payments) ? obj.payments : [];
     const loggedPaidTotal = payments.reduce((sum: number, p: any) => sum + Number(p?.amount || 0), 0);
-    const prePaidCount = Math.max(0, paidInstallments - payments.length);
+    const loggedInstallmentsCount = payments.reduce(
+        (sum: number, p: any) => sum + Math.max(1, Number(p?.installmentsCovered || 1)),
+        0
+    );
+    const prePaidCount = Math.max(0, paidInstallments - loggedInstallmentsCount);
     const paidAmount = loggedPaidTotal + prePaidCount * installmentAmount;
 
     const remainingInstallments = Math.max(0, totalInstallments - paidInstallments);

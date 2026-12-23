@@ -3,6 +3,8 @@ import "../category/categoryModel";
 
 export interface CreditPaymentRecord {
     installmentNumber: number;
+    installmentsCovered?: number;
+    isFullPayoff?: boolean;
     amount: number;
     paidAt: Date;
     previousDueDate?: Date | null;
@@ -34,6 +36,8 @@ export interface Credit extends Document {
 const creditPaymentSchema = new Schema<CreditPaymentRecord>(
     {
         installmentNumber: { type: Number, required: true, min: 1 },
+        installmentsCovered: { type: Number, default: 1, min: 1 },
+        isFullPayoff: { type: Boolean, default: false },
         amount: { type: Number, required: true, min: 1 },
         paidAt: { type: Date, required: true },
         previousDueDate: { type: Date, default: null },

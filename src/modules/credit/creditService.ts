@@ -475,6 +475,10 @@ class CreditService {
         if (!req.body.linkedIncomeId && req.body.linked_income_id) {
             req.body.linkedIncomeId = req.body.linked_income_id;
         }
+        if (typeof req.body.linkedIncomeId === "string") {
+            const trimmed = req.body.linkedIncomeId.trim();
+            req.body.linkedIncomeId = trimmed.length > 0 ? trimmed : null;
+        }
         validate(req.body, payCreditBodySchema);
 
         const user = req.user!;
@@ -492,7 +496,13 @@ class CreditService {
         }
 
         const { amount, paidAt, linkedIncomeId, category, note = "" } = req.body;
-        const payAmount = amount ?? credit.installmentAmount;
+        const payOff = Boolean(req.body.payOff);
+        const remainingInstallments = Math.max(1, credit.totalInstallments - credit.paidInstallments);
+        const installmentsCovered = payOff ? remainingInstallments : 1;
+        const defaultAmount = payOff
+            ? remainingInstallments * credit.installmentAmount
+            : credit.installmentAmount;
+        const payAmount = amount ?? defaultAmount;
         const txDate = CreditService.buildTransactionDate(paidAt, timezone);
 
         let validLinkedIncomeId: any = null;
@@ -521,11 +531,17 @@ class CreditService {
             session
         );
 
-        const nextInstallmentNum = credit.paidInstallments + 1;
-        const description =
-            credit.totalInstallments === 1
+        const startInstallmentNum = credit.paidInstallments + 1;
+        const endInstallmentNum = credit.paidInstallments + installmentsCovered;
+        const description = payOff
+            ? credit.totalInstallments === 1
+                ? `${credit.title} (Full Payoff)`
+                : installmentsCovered > 1
+                    ? `${credit.title} (Full Payoff ${startInstallmentNum}-${endInstallmentNum}/${credit.totalInstallments})`
+                    : `${credit.title} (Full Payoff ${endInstallmentNum}/${credit.totalInstallments})`
+            : credit.totalInstallments === 1
                 ? `${credit.title} (Credit Payment)`
-                : `${credit.title} (Installment ${nextInstallmentNum}/${credit.totalInstallments})`;
+                : `${credit.title} (Installment ${startInstallmentNum}/${credit.totalInstallments})`;
 
         const transaction = new TransactionModel({
             user: user.id_user,
@@ -547,7 +563,9 @@ class CreditService {
         const previousDueDate = credit.nextDueDate ? new Date(credit.nextDueDate) : new Date(credit.startDate);
 
         credit.payments.push({
-            installmentNumber: nextInstallmentNum,
+            installmentNumber: startInstallmentNum,
+            installmentsCovered,
+            isFullPayoff: payOff,
             amount: payAmount,
             paidAt: txDate,
             previousDueDate,
@@ -556,12 +574,12 @@ class CreditService {
             note,
         });
 
-        credit.paidInstallments = nextInstallmentNum;
+        credit.paidInstallments = endInstallmentNum;
         if (credit.paidInstallments >= credit.totalInstallments) {
             credit.status = "completed";
             credit.nextDueDate = null;
         } else {
-            credit.nextDueDate = advanceDueDateByMonths(previousDueDate, credit.dueDay, 1);
+            credit.nextDueDate = advanceDueDateByMonths(previousDueDate, credit.dueDay, installmentsCovered);
         }
 
         await credit.save({ session });
@@ -594,7 +612,7 @@ class CreditService {
                     credit: enrichCreditWithReminder(credit, todayUtc),
                     transaction: txObj,
                 },
-                "Installment payment recorded successfully",
+                payOff ? "Credit paid off successfully" : "Installment payment recorded successfully",
                 200
             )
         );
@@ -630,7 +648,8 @@ class CreditService {
             );
         }
 
-        credit.paidInstallments = Math.max(0, credit.paidInstallments - 1);
+        const revertedCount = Math.max(1, Number(lastPayment.installmentsCovered || 1));
+        credit.paidInstallments = Math.max(0, credit.paidInstallments - revertedCount);
         credit.nextDueDate = lastPayment.previousDueDate
             ? new Date(lastPayment.previousDueDate)
             : new Date(credit.startDate);

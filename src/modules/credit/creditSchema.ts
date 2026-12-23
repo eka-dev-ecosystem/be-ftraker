@@ -97,9 +97,13 @@ export const payCreditBodySchema = zod.object({
     }),
     linkedIncomeId: zod
         .string()
-        .regex(/^[0-9a-f]{24}$/i, "Invalid linked income ID")
         .optional()
-        .nullable(),
+        .nullable()
+        .refine(
+            (val) => !val || val.trim() === "" || /^[0-9a-f]{24}$/i.test(val.trim()),
+            { message: "Invalid linked income ID" }
+        ),
     category: zod.string().optional().nullable(),
     note: zod.string().max(300, "Note is too long").optional().default(""),
+    payOff: zod.boolean().optional().default(false),
 });

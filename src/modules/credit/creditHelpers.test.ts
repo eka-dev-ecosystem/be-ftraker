@@ -167,4 +167,52 @@ assert.equal(summary.urgentCredits.length, 2);
 assert.equal(summary.urgentCredits[0].title, "Overdue");
 assert.equal(summary.urgentCredits[1].title, "Due Soon");
 
+// 4. Full payoff paidAmount accounting (no double-counting)
+const paidOffNoPrepaid = enrichCreditWithReminder(
+    {
+        title: "Laptop Full Payoff",
+        installmentAmount: 1000000,
+        totalInstallments: 6,
+        paidInstallments: 6,
+        reminderDaysBefore: 3,
+        nextDueDate: null,
+        status: "completed",
+        payments: [
+            { installmentNumber: 1, installmentsCovered: 1, isFullPayoff: false, amount: 1000000 },
+            { installmentNumber: 2, installmentsCovered: 5, isFullPayoff: true, amount: 5000000 },
+        ],
+    },
+    today
+);
+assert.equal(paidOffNoPrepaid.paidAmount, 6000000, "Full payoff without prepaid should sum to exact 6M");
+assert.equal(paidOffNoPrepaid.remainingAmount, 0);
+assert.equal(paidOffNoPrepaid.remainingInstallments, 0);
+assert.equal(paidOffNoPrepaid.progressPercentage, 100);
+
+const paidOffWithPrepaid = enrichCreditWithReminder(
+    {
+        title: "Phone Full Payoff With Prepaid",
+        installmentAmount: 500000,
+        totalInstallments: 6,
+        paidInstallments: 6,
+        reminderDaysBefore: 3,
+        nextDueDate: null,
+        status: "completed",
+        payments: [
+            // 2 months pre-paid before tracking, 1 normal payment, 1 full payoff covering last 3 months
+            { installmentNumber: 3, installmentsCovered: 1, isFullPayoff: false, amount: 500000 },
+            { installmentNumber: 4, installmentsCovered: 3, isFullPayoff: true, amount: 1450000 },
+        ],
+    },
+    today
+);
+assert.equal(
+    paidOffWithPrepaid.paidAmount,
+    2 * 500000 + 500000 + 1450000,
+    "Full payoff with prepaid months should not double-count covered installments"
+);
+assert.equal(paidOffWithPrepaid.remainingAmount, 0);
+assert.equal(paidOffWithPrepaid.remainingInstallments, 0);
+assert.equal(paidOffWithPrepaid.progressPercentage, 100);
+
 console.log("✅ All creditHelpers unit tests passed!");

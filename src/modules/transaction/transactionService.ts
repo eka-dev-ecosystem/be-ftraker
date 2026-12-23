@@ -346,10 +346,25 @@ class TransactionService {
         }
     }
 
-    static async createTransaction(req: Request, res: Response, session: mongoose.ClientSession) {
-        if (!req.body.linkedIncomeId && req.body.linked_income_id) {
-            req.body.linkedIncomeId = req.body.linked_income_id;
+    private static normalizeLinkedIncomeInput(body: Record<string, any>) {
+        if (!body || typeof body !== "object") {
+            return;
         }
+        if (body.linkedIncomeId === undefined && body.linked_income_id !== undefined) {
+            body.linkedIncomeId = body.linked_income_id;
+        }
+        if (typeof body.type === "string" && body.type.trim().toLowerCase() === "income") {
+            body.linkedIncomeId = null;
+            return;
+        }
+        if (typeof body.linkedIncomeId === "string") {
+            const trimmed = body.linkedIncomeId.trim();
+            body.linkedIncomeId = trimmed.length > 0 ? trimmed : null;
+        }
+    }
+
+    static async createTransaction(req: Request, res: Response, session: mongoose.ClientSession) {
+        TransactionService.normalizeLinkedIncomeInput(req.body);
         validate(req.body, createTransactionBodySchema);
 
         const { amount, type, description, category, date, createdAt, linkedIncomeId } = req.body;
@@ -466,6 +481,7 @@ class TransactionService {
     }
 
     static async updateTransaction(req: Request, res: Response, session: mongoose.ClientSession) {
+        TransactionService.normalizeLinkedIncomeInput(req.body);
         validate(req.body, updateTransactionBodySchema);
 
         const { amount, type, description, category, date, createdAt, linkedIncomeId } = req.body;
