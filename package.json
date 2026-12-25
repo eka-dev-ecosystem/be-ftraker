@@ -7,7 +7,9 @@
     "dev": "tsx watch src/index.ts",
     "start": "node dist/src/index.js",
     "build": "tsc",
-    "migrate:dates": "tsx src/migrations/fix_historical_transaction_dates.ts"
+    "migrate:dates": "tsx src/migrations/fix_historical_transaction_dates.ts",
+    "seed:qa": "tsx src/scripts/seed_qa_account.ts",
+    "seed:qa:cleanup": "tsx src/scripts/seed_qa_account.ts --cleanup"
   },
   "dependencies": {
     "bcryptjs": "^3.0.2",
