@@ -502,7 +502,7 @@ class CreditService {
         const defaultAmount = payOff
             ? remainingInstallments * credit.installmentAmount
             : credit.installmentAmount;
-        const payAmount = amount ?? defaultAmount;
+        const payAmount = payOff ? (amount ?? defaultAmount) : credit.installmentAmount;
         const txDate = CreditService.buildTransactionDate(paidAt, timezone);
 
         let validLinkedIncomeId: any = null;
